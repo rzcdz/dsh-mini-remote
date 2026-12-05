@@ -1,0 +1,8 @@
+# 中继客户端二进制（16.6 MB）：只有「自建中继」用得着，不进仓库。
+# 需要时自己下载 frpc 放进 lib/bin/，或在设置里填 frpcPath。
+lib/bin/frpc.exe
+
+node_modules/
+*.log
+.DS_Store
+Thumbs.db
