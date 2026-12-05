@@ -1,4 +1,4 @@
-// dsh-mini-remote 网页客户端：在 DSH 设置页加一个「遥控设置」标签页。
+﻿// dsh-mini-remote 网页客户端：在 DSH 设置页加一个「遥控设置」标签页。
 //
 // 手写，没有构建步骤：元素一律用 React.createElement 构造，样式全部内联。
 // 外层 window.__ModuleLoader__.load({ id, factory }) 的写法照抄 dsh-pocket
@@ -1708,39 +1708,6 @@ window.__ModuleLoader__.load({
           .then(function () { setBusy(false); });
       };
 
-      /**
-       * 开/关「允许新设备访问」（2026-12-05）。
-       *
-       * 和上面那个开关**逐字同形**：POST `{enabled}`，回来的还是整份配对信息，
-       * 界面直接拿它刷新。本机自己改状态的话，那个开关迟早和 settings.json 里
-       * 那份分叉，而分叉的表现正是这一节最不能出的那种错：「界面上开着，其实关着」。
-       *
-       * 失败不动别的状态，只把那句话摆出来（`failure`）。
-       */
-      var toggleNewDevices = function (enabled) {
-        if (busy) return;
-        setBusy(true);
-        fetch(NEW_DEVICES_PATH, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ enabled: enabled }),
-        })
-          .then(function (res) {
-            return res.json().then(
-              function (body) { return { status: res.status, body: body }; },
-              function () { return { status: res.status, body: null }; },
-            );
-          })
-          .then(function (r) {
-            if (r.body && typeof r.body === 'object') { setInfo(r.body); setFailure(null); }
-            else setFailure('切换「允许新设备访问」失败：服务返回了 HTTP ' + r.status + '。');
-          })
-          .catch(function (err) {
-            setFailure('切换「允许新设备访问」失败：' + ((err && err.message) || String(err)));
-          })
-          .then(function () { setBusy(false); });
-      };
-
       /** B 端执行总开关。 */
       var toggleAgentAccess = function (enabled) {
         if (busy) return;
@@ -2377,6 +2344,22 @@ window.__ModuleLoader__.load({
           busy: busy,
           pwdError: pwdError,
           savePassword: savePassword,
+          // 「允许新设备访问」那个开关（2026-12-05）。状态跟配对信息一起下来
+          // （`info.newDevices`），动作走模块层的 requestNewDevicesSwitch——
+          // 把 setInfo/setFailure/setBusy 这三个回调交给它，它只管发请求。
+          //
+          // **为什么挂在这里而不是加第 25 个位置参数**：content() 已经有 24 个
+          // 位置参数了，再加一个只要哪处调用漏了就会整体错位，而错位的表现是
+          // 别的块拿到错的开关。挂在这个已经在传的对象上，漏不了。
+          newDevicesOn: !(info && info.newDevices && info.newDevices.allowed === false),
+          toggleNewDevices: function (enabled) {
+            requestNewDevicesSwitch(enabled, {
+              busy: busy,
+              setBusy: setBusy,
+              onInfo: setInfo,
+              onFailure: setFailure,
+            });
+          },
         }, {
           // **摊平再传**。serveError 自己是 `{error, enableLink}`，如果直接写成
           // `{error: serveError}`，serveBlock 里的 `err.error` 拿到的就是整个对象，
@@ -2608,6 +2591,46 @@ window.__ModuleLoader__.load({
       );
     }
 
+    /**
+     * 开/关「允许新设备访问」的那次请求（2026-12-05）。
+     *
+     * ## 为什么它是**顶层函数**，不是组件里的局部函数
+     *
+     * 调用它的是 `content()`，而 `content()` 是模块层的一个纯渲染函数（不闭包在
+     * `MiniRemoteSettingsTab` 里）。把动作写成组件内的局部 var，`content` 里就
+     * 找不到这个名字——表现是整个「遥控设置」页**一片空白**（渲染时抛
+     * ReferenceError，React 把整棵子树丢掉）。
+     *
+     * 所以这里只接一个"拿到新状态之后怎么办"的回调（`onInfo`），由组件传进来；
+     * 动作本身放在模块层，谁调都一样。
+     *
+     * @param {boolean} enabled 想要的开关状态
+     * @param {object} host 由组件给的 `{ busy, setBusy, onInfo, onFailure }`
+     */
+    function requestNewDevicesSwitch(enabled, host) {
+      if (!host || host.busy) return;
+      host.setBusy(true);
+      fetch(NEW_DEVICES_PATH, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ enabled: Boolean(enabled) }),
+      })
+        .then(function (res) {
+          return res.json().then(
+            function (body) { return { status: res.status, body: body }; },
+            function () { return { status: res.status, body: null }; },
+          );
+        })
+        .then(function (r) {
+          if (r.body && typeof r.body === 'object') { host.onInfo(r.body); host.onFailure(null); }
+          else host.onFailure('切换「允许新设备访问」失败：服务返回了 HTTP ' + r.status + '。');
+        })
+        .catch(function (err) {
+          host.onFailure('切换「允许新设备访问」失败：' + ((err && err.message) || String(err)));
+        })
+        .then(function () { host.setBusy(false); });
+    }
+
     function content(info, failure, copied, copy, busy, toggle, pwd, serve, feishu, dev, remote, agent, bAgent, bProject, rmt, self, groups, relay, named, manual, aRelay, bRelay, multiRelay) {
       if (failure) return h('div', { style: styles.error }, failure);
       if (!info) return h('div', { style: styles.loading }, '正在读取配对信息…');
@@ -2644,13 +2667,7 @@ window.__ModuleLoader__.load({
           for (var i = 0; i < entries.length; i += 1) mobile.push(entryBlock(entries[i], i, copied, copy));
         }
         // 密码紧跟在那几条二维码后面：它是这些链接背后的钥匙，放在一起才讲得通。
-        if (typeof info.token === 'string' && info.token) mobile.push(passwordBlock(info, copied, copy, pwd, {
-          // `info.newDevices.allowed`：服务端用 `!== false` 判的（老 settings.json
-          // 里没这个键时按开算）。这里拿不到就当作开——和那一头同一口径，
-          // 也不至于让一个漏字段把用户锁在门外。
-          on: !(info.newDevices && info.newDevices.allowed === false),
-          toggle: toggleNewDevices,
-        }));
+        if (typeof info.token === 'string' && info.token) mobile.push(passwordBlock(info, copied, copy, pwd));
       }
       // Tailscale 那一行：**没探到的时候也要出现**。原来它是直接不显示的，
       // 用户看到的不是「你没有 Tailscale」，而是「这里什么都没有」——他不知道
@@ -4885,7 +4902,7 @@ window.__ModuleLoader__.load({
      * 也没法换一个自己记得住的。2026-09-22 用户报：「手机遥控页面里似乎根本没有密码，
      * 也无法自定义密码」。配对接口其实一直返回着 token，只是从来没人渲染它。
      */
-    function passwordBlock(info, copied, copy, pwd, newDevices) {
+    function passwordBlock(info, copied, copy, pwd) {
       var token = typeof info.token === 'string' ? info.token : '';
       var shown = pwd.showPwd ? token : token.replace(/./g, '•');
       var pending = typeof info.pendingToken === 'string' ? info.pendingToken : '';
@@ -4944,13 +4961,13 @@ window.__ModuleLoader__.load({
           h('label', { style: styles.toggleRow },
             h('input', {
               type: 'checkbox',
-              checked: newDevices.on,
+              checked: pwd.newDevicesOn,
               disabled: Boolean(pwd.busy),
-              onChange: function (e) { newDevices.toggle(e.target.checked); },
+              onChange: function (e) { pwd.toggleNewDevices(e.target.checked); },
             }),
-            h('span', null, newDevices.on ? '已开启' : '开启'),
+            h('span', null, pwd.newDevicesOn ? '已开启' : '开启'),
           ),
-          h('div', { style: styles.muted }, newDevices.on
+          h('div', { style: styles.muted }, pwd.newDevicesOn
             ? '已开启。新设备扫码或输密码就能进，进来自动登记。'
             // 关着的时候**照实说清代价**：被挡住的人页面只有「禁止访问」四个字，
             // 拿不到任何自助提示，只能由你回电脑上把这个开关打开。
