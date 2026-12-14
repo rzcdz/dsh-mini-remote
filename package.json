@@ -29,7 +29,7 @@
   },
   "engines": {
     "node": "^22.19.0 || >=24.0.0",
-    "dsh": ">=0.1.5-rc.2 <0.3.0"
+    "dsh": "^0.3.0-rc.1"
   },
   "author": "xingzhen199186",
   "repository": {
@@ -42,7 +42,7 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.2",
-    "@deepseek-ai/dsh": ">=0.1.5-rc.2 <0.3.0",
+    "@deepseek-ai/dsh": "^0.3.0-rc.1",
     "@deepseek-ai/schemastery": "^3.18.3"
   },
   "peerDependenciesMeta": {
